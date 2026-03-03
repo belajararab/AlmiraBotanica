@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sistem Kasir Almira v3.0</title>
+    <script src="https://cdn.sheetjs.com/xlsx-0.20.0/package/dist/xlsx.full.min.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; margin: 20px; background-color: #f8f9fa; }
+        .container { max-width: 1000px; margin: auto; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
+        .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        h2 { margin-top: 0; color: #2c3e50; font-size: 1.2em; border-bottom: 2px solid #eee; padding-bottom: 10px; }
+        
+        .form-group { margin-bottom: 12px; }
+        label { display: block; font-size: 0.85em; font-weight: bold; margin-bottom: 5px; }
+        input, select { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; box-sizing: border-box; }
+        
+        .btn { border: none; padding: 12px; border-radius: 6px; cursor: pointer; font-weight: bold; width: 100%; margin-top: 10px; transition: 0.2s; }
+        .btn-success { background-color: #27ae60; color: white; }
+        .btn-primary { background-color: #2980b9; color: white; }
+        .btn-excel { background-color: #1d6f42; color: white; }
+        .btn:hover { opacity: 0.8; }
+        
+        table { width: 100%; border-collapse: collapse; margin-top: 15px; }
+        th, td { padding: 12px; text-align: left; border-bottom: 1px solid #eee; font-size: 0.9em; }
+        th { background: #fdfdfd; color: #7f8c8d; }
+
+        .summary { background: #f9f9f9; padding: 15px; border-radius: 8px; margin-top: 20px; }
+        .total-row { display: flex; justify-content: space-between; font-weight: bold; font-size: 1.2em; color: #e74c3c; border-top: 1px solid #ddd; padding-top: 10px; margin-top: 10px; }
+        
+        .history-card { grid-column: span 2; }
+        .badge { padding: 4px 8px; border-radius: 4px; font-size: 0.75em; font-weight: bold; text-transform: uppercase; }
+        .badge-herbal { background: #e8f5e9; color: #2e7d32; }
+        .badge-minuman { background: #e3f2fd; color: #1565c0; }
+        .badge-umum { background: #f5f5f5; color: #616161; }
+
+        @media print { .no-print { display: none; } .container { display: block; } .card { border: none; } }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="card no-print">
+        <h2>Tambah Produk</h2>
+        <div class="form-group">
+            <label>Kategori</label>
+            <select id="kategori">
+                <option value="Umum">Umum</option>
+                <option value="Herbal">Herbal / Jamu</option>
+                <option value="Minuman">Minuman</option>
+                <option value="Makanan">Makanan</option>
+            </select>
+        </div>
+        <div class="form-group">
+            <label>Nama Barang</label>
+            <input type="text" id="nama" placeholder="Contoh: Kunyit Asam">
+        </div>
+        <div class="form-group">
+            <label>Harga Satuan</label>
+            <input type="number" id="harga" placeholder="0">
+        </div>
+        <div class="form-group">
+            <label>Jumlah (Qty)</label>
+            <input type="number" id="qty" value="1">
+        </div>
+        <button class="btn btn-success" onclick="addItem()">Tambah ke List</button>
+    </div>
+
+    <div class="card">
+        <h2>Detail Belanja</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Item</th>
+                    <th>Qty</th>
+                    <th>Subtotal</th>
+                    <th class="no-print"></th>
+                </tr>
+            </thead>
+            <tbody id="cartTable"></tbody>
+        </table>
+
+        <div class="summary">
+            <div class="form-group no-print">
+                <label>Diskon (%)</label>
+                <input type="number" id="diskon" value="0" oninput="calculateTotal()">
+            </div>
+            <div class="total-row">
+                <span>Total Bayar:</span>
+                <span id="grandTotal">Rp 0</span>
+            </div>
+        </div>
+        <button class="btn btn-primary no-print" onclick="processPayment()">Cetak & Simpan</button>
+    </div>
+
+    <div class="card history-card no-print">
+        <div style="display: flex; justify-content: space-between; align-items: center;">
+            <h2>Riwayat Penjualan</h2>
+            <button class="btn btn-excel" style="width: auto;" onclick="exportToExcel()">Export ke Excel (.xlsx)</button>
+        </div>
+        <table id="historyTable">
+            <thead>
+                <tr>
+                    <th>Waktu</th>
+                    <th>Detail Barang</th>
+                    <th>Total Akhir</th>
+                </tr>
+            </thead>
+            <tbody></tbody>
+        </table>
+    </div>
+</div>
+
+<script>
+    let cart = [];
+    let historyData = JSON.parse(localStorage.getItem('pos_history')) || [];
+
+    function addItem() {
+        const cat = document.getElementById('kategori').value;
+        const name = document.getElementById('nama').value;
+        const price = parseFloat(document.getElementById('harga').value);
+        const q = parseInt(document.getElementById('qty').value);
+
+        if(name && price > 0) {
+            cart.push({ cat, name, price, q, sub: price * q });
+            renderCart();
+            document.getElementById('nama').value = '';
+            document.getElementById('harga').value = '';
+        }
+    }
+
+    function renderCart() {
+        const tbody = document.getElementById('cartTable');
+        tbody.innerHTML = cart.map((item, i) => `
+            <tr>
+                <td><span class="badge badge-${item.cat.toLowerCase()}">${item.cat}</span><br>${item.name}</td>
+                <td>${item.q}</td>
+                <td>Rp ${item.sub.toLocaleString('id-ID')}</td>
+                <td class="no-print"><button onclick="cart.splice(${i},1);renderCart()" style="color:red; border:none; background:none; cursor:pointer;">x</button></td>
+            </tr>
+        `).join('');
+        calculateTotal();
+    }
+
+    function calculateTotal() {
+        let subtotal = cart.reduce((sum, i) => sum + i.sub, 0);
+        let disc = parseFloat(document.getElementById('diskon').value) || 0;
+        let final = subtotal - (subtotal * (disc/100));
+        document.getElementById('grandTotal').innerText = `Rp ${final.toLocaleString('id-ID')}`;
+    }
+
+    function processPayment() {
+        if(cart.length === 0) return;
+
+        const record = {
+            waktu: new Date().toLocaleString('id-ID'),
+            items: cart.map(i => `${i.name} (${i.q})`).join(', '),
+            total: document.getElementById('grandTotal').innerText
+        };
+
+        historyData.push(record);
+        localStorage.setItem('pos_history', JSON.stringify(historyData));
+        
+        renderHistory();
+        window.print();
+        cart = [];
+        renderCart();
+    }
+
+    function renderHistory() {
+        const tbody = document.querySelector('#historyTable tbody');
+        tbody.innerHTML = historyData.slice().reverse().map(h => `
+            <tr>
+                <td>${h.waktu}</td>
+                <td style="font-size: 0.8em;">${h.items}</td>
+                <td><b>${h.total}</b></td>
+            </tr>
+        `).join('');
+    }
+
+    function exportToExcel() {
+        if(historyData.length === 0) return alert("Belum ada riwayat penjualan!");
+        const worksheet = XLSX.utils.json_to_sheet(historyData);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Laporan Penjualan");
+        XLSX.writeFile(workbook, "Laporan_Penjualan_Almira.xlsx");
+    }
+
+    renderHistory();
+</script>
+</body>
+</html>
